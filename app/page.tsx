@@ -1,61 +1,48 @@
 "use client";
-import { useRef, useState } from "react";
-
-type Comment = { id: string; seconds: number; body: string };
-
-// turns 67.4 into "1:07"
-function formatTime(seconds: number) {
-  const m = Math.floor(seconds / 60);
-  const s = Math.floor(seconds % 60);
-  return `${m}:${s.toString().padStart(2, "0")}`;
-}
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { supabase } from "@/lib/supabase";
 
 export default function Home() {
-  const videoRef = useRef<HTMLVideoElement>(null); // handle on the video
-  const [comments, setComments] = useState<Comment[]>([]); // all comments
-  const [text, setText] = useState(""); // what's in the text box
+  const router = useRouter();
+  const [title, setTitle] = useState("");
+  const [file, setFile] = useState<File | null>(null);
+  const [busy, setBusy] = useState(false);
 
-  function addComment() {
-    if (!videoRef.current || text.trim() === "") return;
-    const newComment = {
-      id: crypto.randomUUID(),
-      seconds: videoRef.current.currentTime,
-      body: text,
-    };
-    setComments([...comments, newComment]); // old list plus the new one
-    setText(""); // empty the box
+  async function upload() {
+    if (!file || title.trim() === "") return alert("Add a title and a video");
+    setBusy(true);
+
+    // 1. put the file in storage
+    const path = `${crypto.randomUUID()}.mp4`;
+    const stored = await supabase.storage.from("videos").upload(path, file);
+    if (stored.error) {
+      setBusy(false);
+      return alert(stored.error.message);
+    }
+
+    // 2. save a row about it
+    const { data, error } = await supabase
+      .from("videos")
+      .insert({ title, path })
+      .select()
+      .single();
+    if (error) {
+      setBusy(false);
+      return alert(error.message);
+    }
+
+    router.push(`/v/${data.id}`);
   }
-
-  function jumpTo(seconds: number) {
-    if (videoRef.current) videoRef.current.currentTime = seconds;
-  }
-
-  function deleteComment(id: string) {
-    setComments(comments.filter((c) => c.id !== id)); // keep all but this one
-  }
-
-  const sorted = [...comments].sort((a, b) => a.seconds - b.seconds);
 
   return (
     <main>
-      <video ref={videoRef} src="/test.mp4" controls width={720} />
-      <div>
-        <input
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          placeholder="Type a comment"
-        />
-        <button onClick={addComment}>Add comment</button>
-      </div>
-      <ul>
-        {sorted.map((c) => (
-          <li key={c.id}>
-            <button onClick={() => jumpTo(c.seconds)}>{formatTime(c.seconds)}</button>
-            {" "}{c.body}{" "}
-            <button onClick={() => deleteComment(c.id)}>Delete</button>
-          </li>
-        ))}
-      </ul>
+      <h1>Upload a video</h1>
+      <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Title" />
+      <input type="file" accept="video/mp4" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+      <button onClick={upload} disabled={busy}>
+        {busy ? "Uploading..." : "Upload"}
+      </button>
     </main>
   );
 }
